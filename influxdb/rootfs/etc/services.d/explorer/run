@@ -1,14 +1,16 @@
 #!/command/with-contenv bashio
 # ==============================================================================
 # InfluxDB 3 for Home Assistant
-# Runs the InfluxDB 3 Explorer backend
+# Runs the InfluxDB 3 Explorer
 # ==============================================================================
 set -euo pipefail
 
 declare session_file
 declare session_secret
+declare token_plain
 
 session_file="/data/explorer/session_secret"
+token_plain="/data/influxdb3/admin-token.txt"
 
 if bashio::fs.file_exists "${session_file}"; then
     session_secret="$(cat "${session_file}")"
@@ -17,23 +19,22 @@ else
     echo "${session_secret}" > "${session_file}"
 fi
 
-cat <<'EOF' > /app-root/_master_app/assets/_.js
-Object.defineProperty(window, "restricted", {
-  value: false,
-  writable: false,
-  configurable: false,
-});
-EOF
+if bashio::fs.file_exists "${token_plain}"; then
+    export DEFAULT_API_TOKEN
+    DEFAULT_API_TOKEN="$(cat "${token_plain}")"
+else
+    bashio::log.warning "Explorer started without admin token; UI will require manual setup."
+fi
 
 export SESSION_SECRET_KEY="${session_secret}"
 export DATABASE_URL="/data/explorer/sqlite.db"
-export NODE_ENV="production"
 export PORT="8888"
-export NODE_OPTIONS="--experimental-global-webcrypto"
-export INFLUX_PLUGINS_URL="https://raw.githubusercontent.com/influxdata/influxdb3_plugins/refs/heads/main"
-export INFLUX_PLUGIN_LIST_PATH="library/plugin_library.json"
-export INFLUX_PLUGIN_FOLDER="influxdata"
-export COMMUNITY_PLUGIN_FOLDER=""
+export UI_MODE="admin"
+export DEFAULT_INFLUX_SERVER="http://127.0.0.1:8181"
+export DEFAULT_INFLUX_DATABASE
+DEFAULT_INFLUX_DATABASE="$(bashio::config 'default_database' 'homeassistant')"
+export DEFAULT_SERVER_NAME="Home Assistant InfluxDB 3"
+export PLUGIN_REGISTRY_ALLOWED_HOSTS="github.com"
 
-bashio::log.info "Starting InfluxDB 3 Explorer backend..."
-exec node /app-root/_backend_app/main.js
+bashio::log.info "Starting InfluxDB 3 Explorer..."
+exec /usr/local/bin/influxdb3-ui

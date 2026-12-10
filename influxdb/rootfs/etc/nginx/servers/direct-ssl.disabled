@@ -11,33 +11,26 @@ server {
 
     location / {
         access_by_lua_file /etc/nginx/lua/ha-auth.lua;
-        root /app-root/_master_app;
-        index index.html;
-        try_files $uri $uri/ /index.html;
+        proxy_pass http://backend;
     }
 
     location /api/ {
         access_by_lua_file /etc/nginx/lua/ha-auth.lua;
-        proxy_pass http://backend/api/;
+        proxy_pass http://backend;
+        proxy_buffering off;
     }
 
     location %%ingress_entry%%/ {
         access_by_lua_file /etc/nginx/lua/ha-auth.lua;
-        alias /app-root/_master_app/;
-        index index.html;
+        proxy_pass http://backend/;
+        proxy_redirect / %%ingress_entry%%/;
         include /etc/nginx/includes/explorer_subfilter.conf;
-        try_files $uri $uri/ %%ingress_entry%%/index.html;
-    }
-
-    location %%ingress_entry%%/_master_app/ {
-        access_by_lua_file /etc/nginx/lua/ha-auth.lua;
-        alias /app-root/_master_app/;
-        include /etc/nginx/includes/explorer_subfilter.conf;
-        try_files $uri $uri/ %%ingress_entry%%/index.html;
     }
 
     location %%ingress_entry%%/api/ {
         access_by_lua_file /etc/nginx/lua/ha-auth.lua;
         proxy_pass http://backend/api/;
+        proxy_redirect / %%ingress_entry%%/;
+        proxy_buffering off;
     }
 }
