@@ -1,22 +1,6 @@
-ARG EXPLORER_VERSION="1.9.0"
+ARG EXPLORER_VERSION="1.12.0"
 # hadolint ignore=DL3006
-FROM influxdata/influxdb3-ui:${EXPLORER_VERSION} AS explorer-source
-
-# Reinstall native Node.js dependencies for glibc; the Explorer image uses musl.
-FROM node:24.11.1-bookworm-slim AS explorer-runtime
-COPY --from=explorer-source /app-root /app-root
-# hadolint ignore=DL3008
-RUN \
-    apt-get update \
-    && apt-get install -y --no-install-recommends \
-        g++ \
-        make \
-        python3 \
-    && npm --prefix /app-root/_backend_app ci --omit=dev \
-    && rm -fr \
-        /tmp/* \
-        /root/.npm \
-        /var/lib/apt/lists/*
+FROM influxdata/influxdb3-ui:${EXPLORER_VERSION} AS explorer
 
 # hadolint ignore=DL3006
 FROM influxdb:3.12.3-core AS core
@@ -58,9 +42,9 @@ RUN \
     && mkdir -p /var/log/nginx \
     && touch /var/log/nginx/error.log
 
-# Copy Explorer assets, glibc-native dependencies, and its matching Node.js runtime
-COPY --from=explorer-runtime /app-root /app-root
-COPY --from=explorer-runtime /usr/local/bin/node /usr/local/bin/node
+# Copy the Explorer binary (frontend embedded) and its upstream license
+COPY --from=explorer /usr/local/bin/influxdb3-ui /usr/local/bin/influxdb3-ui
+COPY --from=explorer /app-root/license.txt /app-root/license.txt
 
 # Copy InfluxDB 3 binaries and runtime deps
 COPY --from=core /usr/bin/influxdb3 /usr/bin/influxdb3-core

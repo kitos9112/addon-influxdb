@@ -30,8 +30,7 @@ token_plain="${data_dir}/admin-token.txt"
 mkdir -p \
     "${data_dir}/data" \
     "${data_dir}/plugins" \
-    "/data/explorer" \
-    "/data/explorer/config"
+    "/data/explorer"
 
 edition="$(bashio::config 'edition')"
 license_email="$(bashio::config 'license_email')"

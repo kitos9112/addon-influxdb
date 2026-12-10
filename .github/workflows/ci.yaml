@@ -34,12 +34,14 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Test release contract
         run: ruby tests/test-release-contract.rb
+      - name: Test InfluxDB update script
+        run: ruby tests/test-influxdb-update.rb
       - name: Lint YAML
         run: |
           yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable}}' repository.yaml influxdb/config.yaml .github
       - name: Lint shell scripts
         run: |
-          shellcheck -s bash tests/*.sh influxdb/rootfs/etc/cont-init.d/*.sh influxdb/rootfs/etc/services.d/*/run influxdb/rootfs/etc/services.d/*/finish influxdb/rootfs/usr/local/bin/render-nginx-ingress
+          shellcheck -s bash -x tests/*.sh tests/*.bash influxdb/rootfs/etc/cont-init.d/*.sh influxdb/rootfs/etc/services.d/*/run influxdb/rootfs/etc/services.d/*/finish influxdb/rootfs/usr/local/bin/render-nginx-ingress
       - name: Test ingress rendering
         run: bash tests/test-render-nginx-ingress.sh
       - name: Lint GitHub Actions

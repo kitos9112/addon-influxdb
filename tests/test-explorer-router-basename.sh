@@ -2,59 +2,39 @@
 set -euo pipefail
 
 readonly IMAGE="${1:?pass the image to test}"
-readonly CONTAINER_CLI="${CONTAINER_CLI:-podman}"
-REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly REPOSITORY_ROOT
-readonly INGRESS_ENTRY="/api/hassio_ingress/test-token"
+# shellcheck source=tests/explorer-fixture.bash
+source "$(dirname "${BASH_SOURCE[0]}")/explorer-fixture.bash"
 
-test_root="$(mktemp -d)"
-chmod 755 "${test_root}"
-container_id=""
+readonly UPSTREAM_ROUTER='basename:t?.basename,getContext:t?.getContext'
+readonly INGRESS_ROUTER='basename:t?.basename??(new URL(document.baseURI).pathname.slice(0,-1)||"/"),getContext:t?.getContext'
 
-# shellcheck disable=SC2317,SC2329 # Called by the EXIT trap.
-cleanup() {
-    if [[ -n "${container_id}" ]]; then
-        "${CONTAINER_CLI}" rm -f "${container_id}" > /dev/null 2>&1 || true
-    fi
-    rm -rf "${test_root}"
-}
-trap cleanup EXIT
+start_explorer_fixture "${IMAGE}"
 
-cp "${REPOSITORY_ROOT}/tests/fixtures/nginx-explorer.conf" "${test_root}/nginx.conf"
-cp "${REPOSITORY_ROOT}/influxdb/rootfs/etc/nginx/includes/explorer_subfilter.conf" \
-    "${test_root}/explorer_subfilter.conf"
-"${REPOSITORY_ROOT}/influxdb/rootfs/usr/local/bin/render-nginx-ingress" \
-    "${INGRESS_ENTRY}" "${test_root}/explorer_subfilter.conf"
-
-container_id="$("${CONTAINER_CLI}" run -d \
-    --entrypoint nginx \
-    --volume "${test_root}:/test:ro" \
-    "${IMAGE}" \
-    -c /test/nginx.conf -g 'daemon off;')"
-
-bundle_file="$("${CONTAINER_CLI}" exec "${container_id}" sh -c \
-    'grep -l "api/sessions" /app-root/_master_app/*.js | head -n 1')"
-if [[ -z "${bundle_file}" ]]; then
-    echo "Explorer session loader bundle not found" >&2
-    exit 1
+if ! binary_contains "${UPSTREAM_ROUTER}"; then
+    fixture_fail "Explorer no longer ships react-router's '${UPSTREAM_ROUTER}'; update explorer_subfilter.conf"
 fi
 
-bundle_url="${bundle_file#/app-root/_master_app}"
-bundle_response=""
-for _ in {1..30}; do
-    if bundle_response="$("${CONTAINER_CLI}" exec "${container_id}" \
-        curl --max-time 2 --silent --show-error --fail \
-        "http://127.0.0.1:18081${bundle_url}" 2> /dev/null)"; then
-        break
-    fi
-    sleep 0.1
-done
-
-expected_router='es=(0,s.Ys)(el,{basename:new URL(document.baseURI).pathname.slice(0,-1)||"/"})'
-if [[ "${bundle_response}" != *"${expected_router}"* ]]; then
-    echo "Explorer router was not given the ingress basename in served JavaScript" >&2
-    "${CONTAINER_CLI}" logs "${container_id}" >&2
-    exit 1
+index_response="$(fixture_curl "${PROXY_URL}/")"
+if [[ "${index_response}" != *"<base href=\"${INGRESS_ENTRY}/\">"* ]]; then
+    fixture_fail "Explorer document does not set the ingress base"
+fi
+if [[ "${index_response}" == *'<base href="/">'* ]]; then
+    fixture_fail "Explorer document still carries the root base"
 fi
 
-echo "Explorer router uses the ingress basename"
+fetch_served_bundles
+if ! served_bundles_contain "${INGRESS_ROUTER}"; then
+    fixture_fail "Explorer router was not given the ingress basename in served JavaScript"
+fi
+if ! served_bundles_contain "baseUrl:\"${INGRESS_ENTRY}/api\""; then
+    fixture_fail "Explorer API client is not rooted at the ingress entry"
+fi
+if served_bundles_contain 'baseUrl:"/api"'; then
+    fixture_fail "Explorer API client still calls the root /api"
+fi
+
+if [[ "$(fixture_curl --output /dev/null --write-out '%{content_type}' "${PROXY_URL}/dashboards")" != text/html* ]]; then
+    fixture_fail "Explorer client route did not fall back to the document"
+fi
+
+echo "Explorer router and API client use the ingress basename"

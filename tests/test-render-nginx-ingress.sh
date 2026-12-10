@@ -25,6 +25,8 @@ fi
 
 grep -Fq "<base href=\"${INGRESS_ENTRY}/\">" "${test_root}/explorer_subfilter.conf"
 grep -Fq "\"${INGRESS_ENTRY}/api/" "${test_root}/explorer_subfilter.conf"
+grep -Fq "baseUrl:\"${INGRESS_ENTRY}/api\"" "${test_root}/explorer_subfilter.conf"
+grep -Fq "proxy_redirect / ${INGRESS_ENTRY}/;" "${test_root}/ingress.conf"
 grep -Fq "/etc/nginx/includes/explorer_subfilter.conf" "${NGINX_INIT}"
 
 echo "Ingress templates rendered successfully"

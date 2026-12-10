@@ -1,0 +1,44 @@
+---
+name: Tag release
+
+# yamllint disable-line rule:truthy
+on:
+  push:
+    branches: [main]
+    paths: [influxdb/config.yaml]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    if: github.repository == 'kitos9112/addon-influxdb'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out pushed commit
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read add-on version
+        id: metadata
+        run: |
+          version="$(ruby tests/check-release-contract.rb influxdb/config.yaml)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Create release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      # A tag pushed with GITHUB_TOKEN would not start the Release workflow.
+      - name: Tag version
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: v${{ steps.metadata.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null; then
+            echo "${TAG} already exists"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}" \
+            || git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null
