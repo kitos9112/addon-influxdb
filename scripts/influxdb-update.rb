@@ -13,6 +13,7 @@ HUB_TAGS = "https://hub.docker.com/v2/repositories/library/influxdb/tags"
 options = {
   dockerfile: "influxdb/Dockerfile",
   config: "influxdb/config.yaml",
+  changelog: "influxdb/CHANGELOG.md",
   min_age_hours: 24,
   now: Time.now.utc,
   write: false,
@@ -20,6 +21,7 @@ options = {
 OptionParser.new do |o|
   o.on("--dockerfile PATH") { |v| options[:dockerfile] = v }
   o.on("--config PATH") { |v| options[:config] = v }
+  o.on("--changelog PATH") { |v| options[:changelog] = v }
   o.on("--tags PATH", "Read Docker Hub tags from a JSON file instead of the network") { |v| options[:tags] = v }
   o.on("--min-age-hours N", Integer) { |v| options[:min_age_hours] = v }
   o.on("--now TIME") { |v| options[:now] = Time.parse(v) }
@@ -90,6 +92,17 @@ if target
   if options[:write]
     File.write(options[:dockerfile], dockerfile.gsub(/^FROM influxdb:#{Regexp.escape(current)}-/, "FROM influxdb:#{target}-"))
     File.write(options[:config], config.sub(/^version: .*$/, "version: #{addon_version}"))
+
+    entry = +"## #{addon_version}\n\n- Bump InfluxDB 3 Core and Enterprise to #{target}\n" \
+             "  ([release notes](https://docs.influxdata.com/influxdb3/core/release-notes/)).\n"
+    if bump == "minor"
+      entry << "- **Back up before updating.** InfluxDB minor releases can change the on-disk\n" \
+               "  catalog so the previous add-on version cannot read it. Check the release\n" \
+               "  notes and keep a Home Assistant backup taken before this update.\n"
+    end
+    changelog = File.exist?(options[:changelog]) ? File.read(options[:changelog]) : "# Changelog\n"
+    changelog = changelog.sub(/\A# Changelog\n+/) { "# Changelog\n\n#{entry}\n" }
+    File.write(options[:changelog], changelog)
   end
 end
 

@@ -51,6 +51,26 @@ earlier, create a full Home Assistant backup that includes this add-on's data.
 Do not interrupt the first startup after upgrading. Keep the backup until you
 have confirmed that InfluxDB and the Explorer UI both work with your data.
 
+## Upgrading to InfluxDB 3.12 (add-on 1.1.0)
+
+InfluxDB 3.12 writes a catalog record during its first startup that InfluxDB
+3.11 cannot read. After upgrading, reinstalling add-on 1.0.x will not start
+InfluxDB again unless you restore a backup taken before the upgrade.
+
+Before updating to add-on 1.1.0, create a full Home Assistant backup that
+includes this add-on's data, or enable "Back up before updating" in the update
+dialog. Keep the backup until you have confirmed that InfluxDB and the Explorer
+UI both work with your data. To roll back, restore that backup; do not just
+reinstall the older add-on.
+
+InfluxDB 3.12 also changes some runtime behaviour:
+
+- Writes return `429 Too Many Requests` when the write-ahead log buffer is
+  full. Clients should retry after a short delay.
+- Queries above the new default concurrency limit wait for a free slot instead
+  of running immediately.
+- `pow()` and `power()` with integer arguments now return a float.
+
 ## Configuration
 
 **Note**: _Remember to restart the add-on when the configuration is changed._

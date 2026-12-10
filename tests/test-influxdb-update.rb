@@ -13,6 +13,7 @@ class InfluxdbUpdateTest < Minitest::Test
   OLD = "2026-12-01T00:00:00Z"
   FRESH = "2026-12-10T06:00:00Z"
   ARCHES = %w[amd64 arm64].freeze
+  CHANGELOG = "# Changelog\n\n## 1.1.0\n\n- Earlier entry.\n"
 
   def dockerfile(core: "3.12.3", enterprise: core)
     <<~DOCKERFILE
@@ -39,17 +40,19 @@ class InfluxdbUpdateTest < Minitest::Test
   def run_update(tags, dockerfile: self.dockerfile, config: self.config, write: false)
     Dir.mktmpdir do |dir|
       paths = { dockerfile: File.join(dir, "Dockerfile"), config: File.join(dir, "config.yaml"),
-                tags: File.join(dir, "tags.json"), output: File.join(dir, "output") }
+                changelog: File.join(dir, "CHANGELOG.md"), tags: File.join(dir, "tags.json"),
+                output: File.join(dir, "output") }
       File.write(paths[:dockerfile], dockerfile)
       File.write(paths[:config], config)
+      File.write(paths[:changelog], CHANGELOG)
       File.write(paths[:tags], JSON.generate(tags))
-      args = ["--dockerfile", paths[:dockerfile], "--config", paths[:config], "--tags", paths[:tags],
-              "--now", NOW, "--github-output", paths[:output]]
+      args = ["--dockerfile", paths[:dockerfile], "--config", paths[:config], "--changelog", paths[:changelog],
+              "--tags", paths[:tags], "--now", NOW, "--github-output", paths[:output]]
       args << "--write" if write
       _, stderr, status = Open3.capture3("ruby", SCRIPT, *args)
       output = File.exist?(paths[:output]) ? File.read(paths[:output]).lines.map { |l| l.chomp.split("=", 2) }.to_h : {}
-      return { status: status, stderr: stderr, output: output,
-               dockerfile: File.read(paths[:dockerfile]), config: File.read(paths[:config]) }
+      return { status: status, stderr: stderr, output: output, dockerfile: File.read(paths[:dockerfile]),
+               config: File.read(paths[:config]), changelog: File.read(paths[:changelog]) }
     end
   end
 
@@ -123,6 +126,20 @@ class InfluxdbUpdateTest < Minitest::Test
     result = run_update(both("3.12.4"))
     assert_equal dockerfile, result[:dockerfile]
     assert_equal config, result[:config]
+    assert_equal CHANGELOG, result[:changelog]
+  end
+
+  def test_write_adds_patch_changelog_entry_above_earlier_entries
+    result = run_update(both("3.12.4"), write: true)
+    assert_match(/\A# Changelog\n\n## 1\.1\.1\n\n- Bump InfluxDB 3 Core and Enterprise to 3\.12\.4\b.*\n\n## 1\.1\.0\n/m, result[:changelog])
+    refute_match(/Back up/, result[:changelog].split("## 1.1.0").first)
+  end
+
+  def test_write_adds_backup_warning_for_minor_release
+    result = run_update(both("3.13.0"), write: true)
+    entry = result[:changelog].split("## 1.1.0").first
+    assert_match(/## 1\.2\.0/, entry)
+    assert_match(/Back up before updating/, entry)
   end
 
   def workflow(name)
@@ -133,6 +150,25 @@ class InfluxdbUpdateTest < Minitest::Test
     steps = workflow("influxdb-update.yaml").fetch("jobs").fetch("update").fetch("steps")
     script = steps.map { |s| s.fetch("run", "") }.join("\n")
     assert_match(/if \[\[ "\$\{BUMP\}" == "patch" \]\]; then\s+gh pr merge --auto/, script)
+  end
+
+  def test_update_workflow_always_builds_from_main
+    steps = workflow("influxdb-update.yaml").fetch("jobs").fetch("update").fetch("steps")
+    checkout = steps.find { |s| s.fetch("uses", "").start_with?("actions/checkout@") }
+    assert_equal "main", checkout.fetch("with").fetch("ref")
+  end
+
+  def test_update_workflow_only_closes_older_app_version_prs
+    script = workflow("influxdb-update.yaml").fetch("jobs").fetch("update").fetch("steps")
+                                             .map { |s| s.fetch("run", "") }.join("\n")
+    assert_match(/\.author\.login == \\"app\/\$\{APP_SLUG\}\\"/, script)
+    assert_match(/isCrossRepository/, script)
+    assert_match(/baseRefName == \\"main\\"/, script)
+    assert_match(/sort -V/, script)
+  end
+
+  def test_tag_release_does_not_drop_queued_runs
+    refute workflow("tag-release.yaml").key?("concurrency")
   end
 
   def test_workflows_use_pinned_app_token_and_read_only_default

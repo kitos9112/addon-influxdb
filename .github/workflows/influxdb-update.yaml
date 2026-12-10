@@ -28,6 +28,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - name: Find newest InfluxDB release
         id: update
@@ -43,31 +44,54 @@ jobs:
           ADDON_VERSION: ${{ steps.update.outputs.addon_version }}
         run: |
           branch="influxdb/${TARGET}"
-          if git ls-remote --exit-code --heads origin "${branch}" > /dev/null; then
-            echo "Branch ${branch} already exists"
-            exit 0
-          fi
-
           bot_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git switch -c "${branch}"
-          git commit -am "feat: bump InfluxDB 3 to ${TARGET} and release ${ADDON_VERSION}"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          bot_email="${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
 
-          body="Bumps InfluxDB 3 Core and Enterprise from ${CURRENT} to ${TARGET} ([release notes](https://docs.influxdata.com/influxdb3/core/release-notes/)) and the add-on to ${ADDON_VERSION}."
-          if [[ "${BUMP}" != "patch" ]]; then
-            body+=$'\n\nThis is a minor upstream release, so it is not merged automatically. Check the release notes for storage or catalog changes before merging.'
+          if git ls-remote --exit-code --heads origin "${branch}" > /dev/null; then
+            tip_email="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq .commit.author.email)"
+            if [[ "${tip_email}" != "${bot_email}" ]]; then
+              echo "::error::${branch} exists but was not pushed by ${APP_SLUG}[bot]; not opening a PR from it"
+              exit 1
+            fi
+          else
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${bot_email}"
+            git switch -c "${branch}"
+            git add influxdb/Dockerfile influxdb/config.yaml influxdb/CHANGELOG.md
+            git commit -m "feat: bump InfluxDB 3 to ${TARGET} and release ${ADDON_VERSION}"
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
           fi
-          url="$(gh pr create --head "${branch}" --base main \
-            --title "Bump InfluxDB 3 to ${TARGET}" --body "${body}")"
+
+          state=""
+          url=""
+          read -r state url < <(gh pr list --head "${branch}" --base main --state all --json state,url,author \
+            --jq "[.[] | select(.author.login == \"app/${APP_SLUG}\")] | first // empty | \"\(.state) \(.url)\"") || true
+          case "${state}" in
+            "")
+              body="Bumps InfluxDB 3 Core and Enterprise from ${CURRENT} to ${TARGET} ([release notes](https://docs.influxdata.com/influxdb3/core/release-notes/)) and the add-on to ${ADDON_VERSION}."
+              if [[ "${BUMP}" != "patch" ]]; then
+                body+=$'\n\nThis is a minor upstream release, so it is not merged automatically. Check the release notes for storage or catalog changes before merging.'
+              fi
+              url="$(gh pr create --head "${branch}" --base main \
+                --title "Bump InfluxDB 3 to ${TARGET}" --body "${body}")"
+              ;;
+            OPEN) ;;
+            *)
+              echo "PR for ${branch} is ${state}: ${url}"
+              exit 0
+              ;;
+          esac
 
           if [[ "${BUMP}" == "patch" ]]; then
             gh pr merge --auto --merge "${url}"
           fi
 
-          gh pr list --state open --json number,headRefName \
-            --jq ".[] | select(.headRefName | startswith(\"influxdb/\")) | select(.headRefName != \"${branch}\") | .number" \
-            | while read -r number; do
+          gh pr list --state open --base main --json number,headRefName,baseRefName,author,isCrossRepository \
+            --jq ".[] | select(.author.login == \"app/${APP_SLUG}\") | select(.baseRefName == \"main\") | select(.isCrossRepository | not) | select(.headRefName | startswith(\"influxdb/\")) | \"\(.number) \(.headRefName)\"" \
+            | while read -r number head; do
+                version="${head#influxdb/}"
+                [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+                [[ "${version}" != "${TARGET}" ]] || continue
+                [[ "$(printf '%s\n%s\n' "${version}" "${TARGET}" | sort -V | head -n 1)" == "${version}" ]] || continue
                 gh pr close "${number}" --delete-branch --comment "Superseded by ${url}"
               done
