@@ -6,6 +6,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 1
+    ignore:
+      - dependency-name: influxdb
     groups:
       automerge-minor-patch:
         patterns: ["*"]

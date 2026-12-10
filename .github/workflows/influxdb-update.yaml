@@ -1,0 +1,73 @@
+---
+name: InfluxDB update
+
+# yamllint disable-line rule:truthy
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: influxdb-update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.repository == 'kitos9112/addon-influxdb'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find newest InfluxDB release
+        id: update
+        run: ruby scripts/influxdb-update.rb --write --github-output "$GITHUB_OUTPUT"
+      - name: Open update pull request
+        if: steps.update.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          CURRENT: ${{ steps.update.outputs.current }}
+          TARGET: ${{ steps.update.outputs.target }}
+          BUMP: ${{ steps.update.outputs.bump }}
+          ADDON_VERSION: ${{ steps.update.outputs.addon_version }}
+        run: |
+          branch="influxdb/${TARGET}"
+          if git ls-remote --exit-code --heads origin "${branch}" > /dev/null; then
+            echo "Branch ${branch} already exists"
+            exit 0
+          fi
+
+          bot_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch -c "${branch}"
+          git commit -am "feat: bump InfluxDB 3 to ${TARGET} and release ${ADDON_VERSION}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+
+          body="Bumps InfluxDB 3 Core and Enterprise from ${CURRENT} to ${TARGET} ([release notes](https://docs.influxdata.com/influxdb3/core/release-notes/)) and the add-on to ${ADDON_VERSION}."
+          if [[ "${BUMP}" != "patch" ]]; then
+            body+=$'\n\nThis is a minor upstream release, so it is not merged automatically. Check the release notes for storage or catalog changes before merging.'
+          fi
+          url="$(gh pr create --head "${branch}" --base main \
+            --title "Bump InfluxDB 3 to ${TARGET}" --body "${body}")"
+
+          if [[ "${BUMP}" == "patch" ]]; then
+            gh pr merge --auto --merge "${url}"
+          fi
+
+          gh pr list --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"influxdb/\")) | select(.headRefName != \"${branch}\") | .number" \
+            | while read -r number; do
+                gh pr close "${number}" --delete-branch --comment "Superseded by ${url}"
+              done

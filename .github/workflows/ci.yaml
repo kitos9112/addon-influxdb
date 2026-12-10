@@ -34,6 +34,8 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Test release contract
         run: ruby tests/test-release-contract.rb
+      - name: Test InfluxDB update script
+        run: ruby tests/test-influxdb-update.rb
       - name: Lint YAML
         run: |
           yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable}}' repository.yaml influxdb/config.yaml .github
