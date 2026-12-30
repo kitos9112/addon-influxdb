@@ -9,7 +9,7 @@ FROM influxdb:3.12.3-core AS core
 FROM influxdb:3.12.3-enterprise AS enterprise
 
 # hadolint ignore=DL3006
-FROM ghcr.io/home-assistant/base-debian:trixie-2026.11.1
+FROM ghcr.io/home-assistant/base-debian:trixie-2026.12.0
 
 # Make the Python package manager bundled with InfluxDB discoverable by the
 # processing engine. InfluxDB invokes `pip` by name during startup.
